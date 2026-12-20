@@ -1,13 +1,11 @@
 // ==UserScript==
-// @name         srm-enter
+// @name         srm-enter-rspack-test
 // @namespace    https://ssc-platform.shanghai-electric.com/
-// @version      2.2.3
+// @version      2.2.4
 // @description  自动展开高级搜索并应用原脚本默认筛选；Enter 后合并执行最新查询
 // @match        https://ssc-platform.shanghai-electric.com/*
 // @run-at       document-start
 // @grant        none
-// @downloadURL  https://gh-proxy.org/https://raw.githubusercontent.com/wd89124/tampermonkey/refs/heads/main/srm-enter.js
-// @updateURL    https://gh-proxy.org/https://raw.githubusercontent.com/wd89124/tampermonkey/refs/heads/main/srm-enter.js
 // ==/UserScript==
 
 (() => {
@@ -253,6 +251,8 @@
   function attach(axios) {
     if (!axios || !axios.interceptors?.request || typeof axios.defaults?.adapter !== 'function' || patched.has(axios)) return;
     patched.add(axios);
+    if (typeof axios.create === 'function') { const create = axios.create; axios.create = function(...args) { const instance = create.apply(this, args); attach(instance); return instance; }; }
+
     // 在 Axios adapter 层合并，XHR 完成事件、响应头、失败和超时均由原 adapter 处理。
     axios.interceptors.request.use(config => {
       const key = classify(config);
@@ -421,6 +421,38 @@
     }
     queueDefaults();
   }
+  // Rspack test: observe the Axios factory without modifying unrelated modules.
+  function watchRspack(name) {
+    const arrays = new WeakSet(), factories = new WeakSet();
+    function patchChunk(chunk) {
+      if (!Array.isArray(chunk) || !chunk[1] || typeof chunk[1] !== 'object') return;
+      for (const [id, factory] of Object.entries(chunk[1])) {
+        if (typeof factory !== 'function' || factories.has(factory)) continue;
+        const code = Function.prototype.toString.call(factory);
+        if (!code.includes('AxiosError') || !code.includes('CancelToken')) continue;
+        const wrapped = function(...args) {
+          const result = factory.apply(this, args);
+          try { const value = args[0]?.exports; attach(value); for (const key of ['default', 'a']) attach(value?.[key]); } catch (_) {}
+          return result;
+        };
+        factories.add(wrapped); chunk[1][id] = wrapped;
+      }
+    }
+    function hook(chunks) {
+      if (!Array.isArray(chunks) || arrays.has(chunks)) return;
+      arrays.add(chunks);
+      try { chunks.forEach(patchChunk); } catch (_) {}
+      const wrapPush = original => function(...items) { try { items.forEach(patchChunk); } catch (_) {} return original.apply(this, items); };
+      let push = wrapPush(chunks.push);
+      try { Object.defineProperty(chunks, 'push', { configurable: true, get: () => push, set: next => { if (next !== push) push = typeof next === 'function' ? wrapPush(next) : next; } }); } catch (_) {}
+    }
+    let value = window[name];
+    const descriptor = Object.getOwnPropertyDescriptor(window, name);
+    if (!descriptor || descriptor.configurable) Object.defineProperty(window, name, { configurable: true, enumerable: true, get: () => value, set: next => { value = next; hook(next); } });
+    hook(value);
+  }
+  watchRspack('rspackChunkssc_purchaser_platform');
+
   watchRuntime('webpackJsonpssc-purchaser-platform');
   discover();
   const boot = setInterval(() => { discover(); if (!mounted && document.body) mount(); }, 50);
