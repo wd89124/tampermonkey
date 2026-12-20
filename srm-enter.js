@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         srm-enter-rspack-test
+// @name         srm-enter
 // @namespace    https://ssc-platform.shanghai-electric.com/
 // @version      2.2.4
 // @description  自动展开高级搜索并应用原脚本默认筛选；Enter 后合并执行最新查询
